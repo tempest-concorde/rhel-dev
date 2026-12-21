@@ -27,16 +27,15 @@ get-openshift-install-4$(1):
 		echo "openshift-install-4$(1): cached"; \
 	else \
 		set -eu -o pipefail; \
-		rm -rf .openshift-install-4$(1).tmp; \
-		mkdir .openshift-install-4$(1).tmp; \
-		trap 'rm -rf .openshift-install-4$(1).tmp' EXIT; \
-		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/multi/clients/ocp/stable-4.$(1)/$$(BINARY_ARCH)/sha256sum.txt -O .openshift-install-4$(1).tmp/sha256sum.txt; \
-		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/multi/clients/ocp/stable-4.$(1)/$$(BINARY_ARCH)/openshift-install-linux.tar.gz -O .openshift-install-4$(1).tmp/openshift-install-linux.tar.gz; \
-		( cd .openshift-install-4$(1).tmp && grep 'openshift-install-linux.tar.gz' sha256sum.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*openshift-install-linux.tar.gz#\1  openshift-install-linux.tar.gz#' | sha256sum -c - ); \
-		tar -xzf .openshift-install-4$(1).tmp/openshift-install-linux.tar.gz -C .openshift-install-4$(1).tmp openshift-install; \
-		test -s .openshift-install-4$(1).tmp/openshift-install; \
-		mv .openshift-install-4$(1).tmp/openshift-install openshift-install-4$(1); \
-		rm -rf .openshift-install-4$(1).tmp; \
+		tmpdir=$$$$(mktemp -d .openshift-install-4$(1).XXXXXX); \
+		trap 'rm -rf "$$$$tmpdir"' EXIT; \
+		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/multi/clients/ocp/stable-4.$(1)/$$(BINARY_ARCH)/sha256sum.txt -O $$$$tmpdir/sha256sum.txt; \
+		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/multi/clients/ocp/stable-4.$(1)/$$(BINARY_ARCH)/openshift-install-linux.tar.gz -O $$$$tmpdir/openshift-install-linux.tar.gz; \
+		( cd $$$$tmpdir && grep 'openshift-install-linux.tar.gz' sha256sum.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*openshift-install-linux.tar.gz$$$$#\1  openshift-install-linux.tar.gz#' | sha256sum -c - ); \
+		tar -xzf $$$$tmpdir/openshift-install-linux.tar.gz -C $$$$tmpdir openshift-install; \
+		test -s $$$$tmpdir/openshift-install; \
+		mv $$$$tmpdir/openshift-install openshift-install-4$(1); \
+		rm -rf $$$$tmpdir; \
 		trap - EXIT; \
 	fi
 endef
@@ -49,13 +48,13 @@ OCP_TARGETS := $(foreach ver,$(OCP_VERSIONS),get-openshift-install-4$(ver))
 # 4.x channel supported by this image instead.
 OC_MIRROR_CHANNEL := stable-4.$(OCP_VERSION_MAX)
 
-get_vma:
+get-vma:
 	echo "Not implemented"
 	# wget https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.115.0/vmutils-linux-$(BINARY_ARCH)-v1.115.0.tar.gz -O vmutils.tar.gz
 	# tar -xvzf ./vmutils.tar.gz
 	# mv vmagent-prod vmagent
 	# rm *-prod vmutils.tar.gz
-get_node:
+get-node:
 	echo "Not implemented"
 	# wget https://github.com/prometheus/node_exporter/releases/download/v1.9.1/node_exporter-1.9.1.linux-$(BINARY_ARCH).tar.gz -O node-exporter.tar.gz
 	# tar -xvzf ./node-exporter.tar.gz
@@ -123,6 +122,8 @@ get-gomplate:
 	fi
 
 # oc-mirror v2
+# The published archive name varies (RHEL 9 vs generic), so its checksum is
+# extracted with awk instead of the fixed-name sed pipeline used above.
 get-oc-mirror:
 	@if [ -s oc-mirror ]; then \
 		echo "oc-mirror: cached"; \
