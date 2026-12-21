@@ -31,7 +31,7 @@ get-openshift-install-4$(1):
 		trap 'rm -rf "$$$$tmpdir"' EXIT; \
 		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/multi/clients/ocp/stable-4.$(1)/$$(BINARY_ARCH)/sha256sum.txt -O $$$$tmpdir/sha256sum.txt; \
 		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/multi/clients/ocp/stable-4.$(1)/$$(BINARY_ARCH)/openshift-install-linux.tar.gz -O $$$$tmpdir/openshift-install-linux.tar.gz; \
-		( cd $$$$tmpdir && grep 'openshift-install-linux.tar.gz' sha256sum.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*openshift-install-linux.tar.gz$$$$#\1  openshift-install-linux.tar.gz#' | sha256sum -c - ); \
+		( cd $$$$tmpdir && grep 'openshift-install-linux\.tar\.gz$$$$' sha256sum.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*openshift-install-linux.tar.gz$$$$#\1  openshift-install-linux.tar.gz#' | sha256sum -c - ); \
 		tar -xzf $$$$tmpdir/openshift-install-linux.tar.gz -C $$$$tmpdir openshift-install; \
 		test -s $$$$tmpdir/openshift-install; \
 		mv $$$$tmpdir/openshift-install openshift-install-4$(1); \
@@ -95,7 +95,7 @@ get-oc:
 		trap 'rm -rf "$$tmpdir"' EXIT; \
 		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/stable/sha256sum.txt -O $$tmpdir/sha256sum.txt; \
 		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/stable/openshift-client-linux.tar.gz -O $$tmpdir/oc.tar.gz; \
-		( cd $$tmpdir && grep 'openshift-client-linux.tar.gz' sha256sum.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*openshift-client-linux.tar.gz$$#\1  oc.tar.gz#' | sha256sum -c - ); \
+		( cd $$tmpdir && grep 'openshift-client-linux\.tar\.gz$$' sha256sum.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*openshift-client-linux.tar.gz$$#\1  oc.tar.gz#' | sha256sum -c - ); \
 		tar -xzf $$tmpdir/oc.tar.gz -C $$tmpdir oc kubectl; \
 		test -s $$tmpdir/oc; \
 		test -s $$tmpdir/kubectl; \
@@ -114,7 +114,7 @@ get-gomplate:
 		trap 'rm -rf "$$tmpdir"' EXIT; \
 		wget -nv --retry-connrefused --tries=3 https://github.com/hairyhenderson/gomplate/releases/download/v$(GOMPLATE_VERSION)/gomplate_linux-$(BINARY_ARCH) -O $$tmpdir/gomplate; \
 		wget -nv --retry-connrefused --tries=3 https://github.com/hairyhenderson/gomplate/releases/download/v$(GOMPLATE_VERSION)/checksums-v$(GOMPLATE_VERSION)_sha256.txt -O $$tmpdir/gomplate-checksums.txt; \
-		( cd $$tmpdir && grep 'gomplate_linux-$(BINARY_ARCH)' gomplate-checksums.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*gomplate_linux-$(BINARY_ARCH)$$#\1  gomplate#' | sha256sum -c - ); \
+		( cd $$tmpdir && grep 'gomplate_linux-$(BINARY_ARCH)$$' gomplate-checksums.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*gomplate_linux-$(BINARY_ARCH)$$#\1  gomplate#' | sha256sum -c - ); \
 		chmod +x $$tmpdir/gomplate; \
 		test -s $$tmpdir/gomplate; \
 		mv $$tmpdir/gomplate gomplate; \
