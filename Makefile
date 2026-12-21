@@ -1,3 +1,9 @@
+# Download recipes use `set -eu -o pipefail` to abort on the first failed
+# step; pin the shell to bash because pipefail is not POSIX and /bin/sh may
+# be dash. Artifacts are staged in temporary directories and moved into
+# their cached locations only after their checksums and contents verify.
+SHELL := /bin/bash
+
 # Architecture detection for multi-arch builds
 UNAME_ARCH := $(shell uname -m)
 ifeq ($(UNAME_ARCH),x86_64)
@@ -17,21 +23,30 @@ OCP_VERSIONS := $(shell seq $(OCP_VERSION_MIN) $(OCP_VERSION_MAX))
 
 define ocp-install-target
 get-openshift-install-4$(1):
-	@if [ -f openshift-install-4$(1) ]; then \
+	@if [ -s openshift-install-4$(1) ]; then \
 		echo "openshift-install-4$(1): cached"; \
 	else \
-		wget -q $(OCP_MIRROR)/multi/clients/ocp/stable-4.$(1)/$$(BINARY_ARCH)/sha256sum.txt -O oi-4$(1)-sha256sum.txt; \
-		wget -q $(OCP_MIRROR)/multi/clients/ocp/stable-4.$(1)/$$(BINARY_ARCH)/openshift-install-linux.tar.gz -O openshift-install-4$(1).tar.gz; \
-		grep 'openshift-install-linux.tar.gz' oi-4$(1)-sha256sum.txt | sed 's/openshift-install-linux.tar.gz/openshift-install-4$(1).tar.gz/' | sha256sum -c -; \
-		tar -xzf openshift-install-4$(1).tar.gz openshift-install; \
-		mv openshift-install openshift-install-4$(1); \
-		rm openshift-install-4$(1).tar.gz oi-4$(1)-sha256sum.txt; \
+		set -eu -o pipefail; \
+		tmpdir=$$$$(mktemp -d .openshift-install-4$(1).XXXXXX); \
+		trap 'rm -rf "$$$$tmpdir"' EXIT; \
+		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/multi/clients/ocp/stable-4.$(1)/$$(BINARY_ARCH)/sha256sum.txt -O $$$$tmpdir/sha256sum.txt; \
+		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/multi/clients/ocp/stable-4.$(1)/$$(BINARY_ARCH)/openshift-install-linux.tar.gz -O $$$$tmpdir/openshift-install-linux.tar.gz; \
+		( cd $$$$tmpdir && grep 'openshift-install-linux\.tar\.gz$$$$' sha256sum.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*openshift-install-linux.tar.gz$$$$#\1  openshift-install-linux.tar.gz#' | sha256sum -c - ); \
+		tar -xzf $$$$tmpdir/openshift-install-linux.tar.gz -C $$$$tmpdir openshift-install; \
+		test -s $$$$tmpdir/openshift-install; \
+		mv $$$$tmpdir/openshift-install openshift-install-4$(1); \
+		rm -rf $$$$tmpdir; \
+		trap - EXIT; \
 	fi
 endef
 
 $(foreach ver,$(OCP_VERSIONS),$(eval $(call ocp-install-target,$(ver))))
 
 OCP_TARGETS := $(foreach ver,$(OCP_VERSIONS),get-openshift-install-4$(ver))
+
+# The global stable channel no longer publishes the RHEL 9 oc-mirror
+# archive; follow the newest 4.x channel supported by this image instead.
+OC_MIRROR_CHANNEL := stable-4.$(OCP_VERSION_MAX)
 
 get_vma:
 	echo "Not implemented"
@@ -47,79 +62,118 @@ get_node:
 	# rm -r node-exporter.tar.gz node_exporter-1.9.1.linux-$(BINARY_ARCH)
 
 get-direnv:
-	@if [ -f direnv ]; then \
+	@if [ -s direnv ]; then \
 		echo "direnv: cached"; \
 	else \
-		wget -q https://github.com/direnv/direnv/releases/download/v$(DIRENV_VERSION)/direnv.linux-$(BINARY_ARCH) -O direnv; \
+		set -eu -o pipefail; \
+		tmpdir=$$(mktemp -d .direnv.XXXXXX); \
+		trap 'rm -rf "$$tmpdir"' EXIT; \
+		wget -nv --retry-connrefused --tries=3 https://github.com/direnv/direnv/releases/download/v$(DIRENV_VERSION)/direnv.linux-$(BINARY_ARCH) -O $$tmpdir/direnv; \
 		EXPECTED=""; \
 		for i in 1 2 3; do \
-			EXPECTED=$$(curl -sf --retry 3 "https://api.github.com/repos/direnv/direnv/releases/tags/v$(DIRENV_VERSION)" | jq -r '.assets[] | select(.name == "direnv.linux-$(BINARY_ARCH)") | .digest' | sed 's/sha256://'); \
+			EXPECTED=$$(curl -sf --retry 3 "https://api.github.com/repos/direnv/direnv/releases/tags/v$(DIRENV_VERSION)" | jq -r '.assets[] | select(.name == "direnv.linux-$(BINARY_ARCH)") | .digest' | sed 's/sha256://') || true; \
 			[ -n "$$EXPECTED" ] && break; \
 			echo "direnv: retrying GitHub API (attempt $$i)..."; \
 			sleep 5; \
 		done; \
 		if [ -z "$$EXPECTED" ]; then echo "direnv: failed to fetch checksum from GitHub API" >&2; exit 1; fi; \
-		echo "$$EXPECTED  direnv" | sha256sum -c -; \
+		echo "$$EXPECTED  $$tmpdir/direnv" | sha256sum -c -; \
+		chmod +x $$tmpdir/direnv; \
+		test -s $$tmpdir/direnv; \
+		mv $$tmpdir/direnv direnv; \
+		rm -rf $$tmpdir; \
+		trap - EXIT; \
 	fi
 
 # OC and kubectl (latest stable)
 get-oc:
-	@if [ -f oc ] && [ -f kubectl ]; then \
+	@if [ -s oc ] && [ -s kubectl ]; then \
 		echo "oc/kubectl: cached"; \
 	else \
-		wget -q $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/stable/sha256sum.txt -O oc-sha256sum.txt; \
-		wget -q $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/stable/openshift-client-linux.tar.gz -O oc.tar.gz; \
-		grep 'openshift-client-linux.tar.gz' oc-sha256sum.txt | sha256sum -c -; \
-		tar -xzf oc.tar.gz oc kubectl; \
-		rm oc.tar.gz oc-sha256sum.txt; \
+		set -eu -o pipefail; \
+		tmpdir=$$(mktemp -d .oc.XXXXXX); \
+		trap 'rm -rf "$$tmpdir"' EXIT; \
+		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/stable/sha256sum.txt -O $$tmpdir/sha256sum.txt; \
+		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/stable/openshift-client-linux.tar.gz -O $$tmpdir/oc.tar.gz; \
+		( cd $$tmpdir && grep 'openshift-client-linux\.tar\.gz$$' sha256sum.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*openshift-client-linux.tar.gz$$#\1  oc.tar.gz#' | sha256sum -c - ); \
+		tar -xzf $$tmpdir/oc.tar.gz -C $$tmpdir oc kubectl; \
+		test -s $$tmpdir/oc; \
+		test -s $$tmpdir/kubectl; \
+		mv $$tmpdir/oc $$tmpdir/kubectl .; \
+		rm -rf $$tmpdir; \
+		trap - EXIT; \
 	fi
 
 # Gomplate binary
 get-gomplate:
-	@if [ -f gomplate ]; then \
+	@if [ -s gomplate ]; then \
 		echo "gomplate: cached"; \
 	else \
-		wget -q https://github.com/hairyhenderson/gomplate/releases/download/v$(GOMPLATE_VERSION)/gomplate_linux-$(BINARY_ARCH) -O gomplate; \
-		wget -q https://github.com/hairyhenderson/gomplate/releases/download/v$(GOMPLATE_VERSION)/checksums-v$(GOMPLATE_VERSION)_sha256.txt -O gomplate-checksums.txt; \
-		grep 'gomplate_linux-$(BINARY_ARCH)' gomplate-checksums.txt | sed 's/gomplate_linux-$(BINARY_ARCH)/gomplate/' | sha256sum -c -; \
-		rm gomplate-checksums.txt; \
-		chmod +x gomplate; \
+		set -eu -o pipefail; \
+		tmpdir=$$(mktemp -d .gomplate.XXXXXX); \
+		trap 'rm -rf "$$tmpdir"' EXIT; \
+		wget -nv --retry-connrefused --tries=3 https://github.com/hairyhenderson/gomplate/releases/download/v$(GOMPLATE_VERSION)/gomplate_linux-$(BINARY_ARCH) -O $$tmpdir/gomplate; \
+		wget -nv --retry-connrefused --tries=3 https://github.com/hairyhenderson/gomplate/releases/download/v$(GOMPLATE_VERSION)/checksums-v$(GOMPLATE_VERSION)_sha256.txt -O $$tmpdir/gomplate-checksums.txt; \
+		( cd $$tmpdir && grep 'gomplate_linux-$(BINARY_ARCH)$$' gomplate-checksums.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*gomplate_linux-$(BINARY_ARCH)$$#\1  gomplate#' | sha256sum -c - ); \
+		chmod +x $$tmpdir/gomplate; \
+		test -s $$tmpdir/gomplate; \
+		mv $$tmpdir/gomplate gomplate; \
+		rm -rf $$tmpdir; \
+		trap - EXIT; \
 	fi
 
 # oc-mirror v2
 get-oc-mirror:
-	@if [ -f oc-mirror ]; then \
+	@if [ -s oc-mirror ]; then \
 		echo "oc-mirror: cached"; \
 	else \
-		wget -q $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/stable/sha256sum.txt -O oc-mirror-sha256sum.txt; \
-		wget -q $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/stable/oc-mirror.rhel9.tar.gz -O oc-mirror.tar.gz; \
-		grep 'oc-mirror.rhel9.tar.gz' oc-mirror-sha256sum.txt | sha256sum -c -; \
-		tar -xzf oc-mirror.tar.gz oc-mirror; \
-		rm oc-mirror.tar.gz oc-mirror-sha256sum.txt; \
+		set -eu -o pipefail; \
+		tmpdir=$$(mktemp -d .oc-mirror.XXXXXX); \
+		trap 'rm -rf "$$tmpdir"' EXIT; \
+		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/$(OC_MIRROR_CHANNEL)/sha256sum.txt -O $$tmpdir/sha256sum.txt; \
+		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/$(OC_MIRROR_CHANNEL)/oc-mirror.rhel9.tar.gz -O $$tmpdir/oc-mirror.tar.gz; \
+		( cd $$tmpdir && grep 'oc-mirror\.rhel9\.tar\.gz$$' sha256sum.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*oc-mirror\.rhel9\.tar\.gz$$#\1  oc-mirror.tar.gz#' | sha256sum -c - ); \
+		tar -xzf $$tmpdir/oc-mirror.tar.gz -C $$tmpdir oc-mirror; \
+		test -s $$tmpdir/oc-mirror; \
+		mv $$tmpdir/oc-mirror oc-mirror; \
+		rm -rf $$tmpdir; \
+		trap - EXIT; \
 	fi
 
 # Cosign
 get-cosign:
-	@if [ -f cosign ]; then \
+	@if [ -s cosign ]; then \
 		echo "cosign: cached"; \
 	else \
-		wget -q https://github.com/sigstore/cosign/releases/download/v$(COSIGN_VERSION)/cosign-linux-$(BINARY_ARCH) -O cosign; \
-		wget -q https://github.com/sigstore/cosign/releases/download/v$(COSIGN_VERSION)/cosign_checksums.txt -O cosign-checksums.txt; \
-		grep 'cosign-linux-$(BINARY_ARCH)$$' cosign-checksums.txt | sed 's/cosign-linux-$(BINARY_ARCH)/cosign/' | sha256sum -c -; \
-		rm cosign-checksums.txt; \
-		chmod +x cosign; \
+		set -eu -o pipefail; \
+		tmpdir=$$(mktemp -d .cosign.XXXXXX); \
+		trap 'rm -rf "$$tmpdir"' EXIT; \
+		wget -nv --retry-connrefused --tries=3 https://github.com/sigstore/cosign/releases/download/v$(COSIGN_VERSION)/cosign-linux-$(BINARY_ARCH) -O $$tmpdir/cosign; \
+		wget -nv --retry-connrefused --tries=3 https://github.com/sigstore/cosign/releases/download/v$(COSIGN_VERSION)/cosign_checksums.txt -O $$tmpdir/cosign-checksums.txt; \
+		( cd $$tmpdir && grep 'cosign-linux-$(BINARY_ARCH)$$' cosign-checksums.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*cosign-linux-$(BINARY_ARCH)$$#\1  cosign#' | sha256sum -c - ); \
+		chmod +x $$tmpdir/cosign; \
+		test -s $$tmpdir/cosign; \
+		mv $$tmpdir/cosign cosign; \
+		rm -rf $$tmpdir; \
+		trap - EXIT; \
 	fi
 
 # ArgoCD CLI
 get-argocd:
-	@if [ -f argocd ]; then \
+	@if [ -s argocd ]; then \
 		echo "argocd: cached"; \
 	else \
-		wget -q https://github.com/argoproj/argo-cd/releases/download/v$(ARGOCD_VERSION)/argocd-linux-$(BINARY_ARCH) -O argocd; \
-		wget -q https://github.com/argoproj/argo-cd/releases/download/v$(ARGOCD_VERSION)/cli_checksums.txt -O argocd-checksums.txt; \
-		grep 'argocd-linux-$(BINARY_ARCH)$$' argocd-checksums.txt | sed 's/argocd-linux-$(BINARY_ARCH)/argocd/' | sha256sum -c -; \
-		rm argocd-checksums.txt; \
-		chmod +x argocd; \
+		set -eu -o pipefail; \
+		tmpdir=$$(mktemp -d .argocd.XXXXXX); \
+		trap 'rm -rf "$$tmpdir"' EXIT; \
+		wget -nv --retry-connrefused --tries=3 https://github.com/argoproj/argo-cd/releases/download/v$(ARGOCD_VERSION)/argocd-linux-$(BINARY_ARCH) -O $$tmpdir/argocd; \
+		wget -nv --retry-connrefused --tries=3 https://github.com/argoproj/argo-cd/releases/download/v$(ARGOCD_VERSION)/cli_checksums.txt -O $$tmpdir/argocd-checksums.txt; \
+		( cd $$tmpdir && grep 'argocd-linux-$(BINARY_ARCH)$$' argocd-checksums.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*argocd-linux-$(BINARY_ARCH)$$#\1  argocd#' | sha256sum -c - ); \
+		chmod +x $$tmpdir/argocd; \
+		test -s $$tmpdir/argocd; \
+		mv $$tmpdir/argocd argocd; \
+		rm -rf $$tmpdir; \
+		trap - EXIT; \
 	fi
 
 get-deps: get-direnv $(OCP_TARGETS) get-oc get-oc-mirror get-gomplate get-cosign get-argocd
