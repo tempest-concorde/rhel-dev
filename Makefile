@@ -44,17 +44,17 @@ $(foreach ver,$(OCP_VERSIONS),$(eval $(call ocp-install-target,$(ver))))
 
 OCP_TARGETS := $(foreach ver,$(OCP_VERSIONS),get-openshift-install-4$(ver))
 
-# The global stable channel no longer carries oc-mirror; follow the newest
-# 4.x channel supported by this image instead.
+# The global stable channel no longer publishes the RHEL 9 oc-mirror
+# archive; follow the newest 4.x channel supported by this image instead.
 OC_MIRROR_CHANNEL := stable-4.$(OCP_VERSION_MAX)
 
-get-vma:
+get_vma:
 	echo "Not implemented"
 	# wget https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v1.115.0/vmutils-linux-$(BINARY_ARCH)-v1.115.0.tar.gz -O vmutils.tar.gz
 	# tar -xvzf ./vmutils.tar.gz
 	# mv vmagent-prod vmagent
 	# rm *-prod vmutils.tar.gz
-get-node:
+get_node:
 	echo "Not implemented"
 	# wget https://github.com/prometheus/node_exporter/releases/download/v1.9.1/node_exporter-1.9.1.linux-$(BINARY_ARCH).tar.gz -O node-exporter.tar.gz
 	# tar -xvzf ./node-exporter.tar.gz
@@ -123,8 +123,6 @@ get-gomplate:
 	fi
 
 # oc-mirror v2
-# The published archive name varies (RHEL 9 vs generic), so its checksum is
-# extracted with awk instead of the fixed-name sed pipeline used above.
 get-oc-mirror:
 	@if [ -s oc-mirror ]; then \
 		echo "oc-mirror: cached"; \
@@ -133,13 +131,8 @@ get-oc-mirror:
 		tmpdir=$$(mktemp -d .oc-mirror.XXXXXX); \
 		trap 'rm -rf "$$tmpdir"' EXIT; \
 		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/$(OC_MIRROR_CHANNEL)/sha256sum.txt -O $$tmpdir/sha256sum.txt; \
-		if grep -q 'oc-mirror\.rhel9\.tar\.gz[[:space:]]*$$' $$tmpdir/sha256sum.txt; then \
-			archive=oc-mirror.rhel9.tar.gz; \
-		else \
-			archive=oc-mirror.tar.gz; \
-		fi; \
-		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/$(OC_MIRROR_CHANNEL)/$$archive -O $$tmpdir/oc-mirror.tar.gz; \
-		( cd $$tmpdir && EXPECTED=$$(awk -v archive="$$archive" '{name=$$2; sub(/^.*\//, "", name); if (name == archive) {print $$1; exit}}' sha256sum.txt); if [ -z "$$EXPECTED" ]; then echo "oc-mirror: no checksum for $$archive" >&2; exit 1; fi; echo "$$EXPECTED  oc-mirror.tar.gz" | sha256sum -c - ); \
+		wget -nv --retry-connrefused --tries=3 $(OCP_MIRROR)/$(UNAME_ARCH)/clients/ocp/$(OC_MIRROR_CHANNEL)/oc-mirror.rhel9.tar.gz -O $$tmpdir/oc-mirror.tar.gz; \
+		( cd $$tmpdir && grep 'oc-mirror\.rhel9\.tar\.gz$$' sha256sum.txt | sed -E 's#^([[:xdigit:]]+)[[:space:]]+.*oc-mirror\.rhel9\.tar\.gz$$#\1  oc-mirror.tar.gz#' | sha256sum -c - ); \
 		tar -xzf $$tmpdir/oc-mirror.tar.gz -C $$tmpdir oc-mirror; \
 		test -s $$tmpdir/oc-mirror; \
 		mv $$tmpdir/oc-mirror oc-mirror; \
