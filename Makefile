@@ -78,6 +78,7 @@ get-direnv:
 		done; \
 		if [ -z "$$EXPECTED" ]; then echo "direnv: failed to fetch checksum from GitHub API" >&2; exit 1; fi; \
 		echo "$$EXPECTED  $$tmpdir/direnv" | sha256sum -c -; \
+		chmod +x $$tmpdir/direnv; \
 		test -s $$tmpdir/direnv; \
 		mv $$tmpdir/direnv direnv; \
 		rm -rf $$tmpdir; \
